@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd unit for the always-on bot.
+  Install:
+    cp deploy/com.ron.agentnotes.plist ~/Library/LaunchAgents/
+    launchctl load  ~/Library/LaunchAgents/com.ron.agentnotes.plist
+  Stop / reload:
+    launchctl unload ~/Library/LaunchAgents/com.ron.agentnotes.plist
+  Edit the two ABSOLUTE paths below to match this checkout if you move it.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ron.agentnotes</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/ron/Desktop/agent-notes/.venv/bin/python</string>
+        <string>-m</string>
+        <string>agentnotes.main</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/ron/Desktop/agent-notes</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <!-- src layout: make the package importable without an editable install -->
+        <key>PYTHONPATH</key>
+        <string>/Users/ron/Desktop/agent-notes/src</string>
+    </dict>
+
+    <!-- keep it alive: relaunch if it ever exits -->
+    <key>KeepAlive</key>
+    <true/>
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- don't hot-loop if it crashes immediately -->
+    <key>ThrottleInterval</key>
+    <integer>15</integer>
+
+    <key>StandardOutPath</key>
+    <string>/Users/ron/Desktop/agent-notes/logs/agentnotes.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/ron/Desktop/agent-notes/logs/agentnotes.err.log</string>
+</dict>
+</plist>

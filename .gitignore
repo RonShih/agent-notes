@@ -1,0 +1,22 @@
+# secrets & local state
+.env
+.venv/
+__pycache__/
+*.pyc
+
+# per-job working dirs (contract + report + evidence are runtime artifacts)
+jobs/*/
+!jobs/.gitkeep
+
+# notebooklm skill is vendored via install.sh symlink; don't commit it (file or dir)
+.claude/skills/notebooklm
+
+# logs
+*.log
+logs/
+
+# OMC session state (not project code)
+.omc/
+
+# vendored notebooklm-skill clone
+.vendor/

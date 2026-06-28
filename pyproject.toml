@@ -1,0 +1,19 @@
+[project]
+name = "agent-notes"
+version = "0.1.0"
+description = "Telegram → NotebookLM 中文分段報告 → Notion bot, with an evidence-evaluator gate that refuses to claim success without reading the output."
+requires-python = ">=3.11"
+dependencies = [
+    "claude-agent-sdk",
+    "httpx",
+]
+
+[project.scripts]
+agent-notes = "agentnotes.main:run"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
