@@ -34,6 +34,20 @@ _FAILURE_MARKERS = (
 
 _CJK_RE = re.compile(r"[一-鿿]")
 _HEADER_RE = re.compile(r"^#{1,6}\s+\S", re.MULTILINE)
+_TITLE_RE = re.compile(r"^#{1,6}\s+(.*\S)", re.MULTILINE)
+
+# An honest failure report (the builder is told to write these instead of fabricating)
+# is well-formed Chinese with headers, so length/CJK checks pass — but its TITLE gives
+# it away. Cheap, high-precision catch; the LLM evaluator is the semantic backstop.
+_FAILURE_TITLE_MARKERS = (
+    "失敗",
+    "處理失敗",
+    "無法產出",
+    "無法存取",
+    "未登入",
+    "錯誤報告",
+    "無法完成",
+)
 
 
 @dataclass(frozen=True)
@@ -78,6 +92,17 @@ def check_report_text(
 
     if not stripped:
         return CheckResult(False, "報告是空的（NotebookLM 可能回了空白）", metrics)
+
+    title_match = _TITLE_RE.search(stripped)
+    if title_match:
+        title = title_match.group(1)
+        for m in _FAILURE_TITLE_MARKERS:
+            if m in title:
+                return CheckResult(
+                    False,
+                    f"報告標題透露是失敗報告（「{m}」）——NotebookLM 沒真的產出內容",
+                    metrics,
+                )
 
     marker = find_failure_marker(stripped)
     # Only treat a marker as fatal when the report is also thin — a long, legit report

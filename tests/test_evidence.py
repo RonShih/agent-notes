@@ -54,6 +54,24 @@ LOGIN_GATE = "Sign in with Google to continue.\n請登入 Google 帳號以使用
 EMPTY = "   \n  \n"
 THIN = "# 標題\n太短了。"
 
+# Real production failure: builder honestly wrote a long, well-formed Chinese failure
+# report with ## headers (passes length/header checks) — the TITLE gives it away.
+FAILURE_REPORT = """# NotebookLM 處理失敗報告：無法產出來源的網誌式內容
+
+本報告如實記錄使用 NotebookLM 處理來源的嘗試過程與失敗原因，依任務要求不編造內容。
+這段文字刻意寫得夠長、包含足夠的中文字數，並且有多個段落標題，用來證明就算長度與
+header 數量都達標，光靠確定性長度檢查仍可能放行一份「其實是失敗」的報告，因此需要
+標題啟發式與語意稽核員一起把關，才能真正擋住 silent failure 這種看似成功的情況。
+
+## 執行過程
+環境中找不到有效的登入工作階段，notebooklm doctor 顯示 Auth 為 fail，因此無法把連結
+加入筆記本，也無法取得任何帶引用的研究答案，整個流程在驗證關卡就被擋下來了。
+
+## 失敗原因
+根本原因是 NotebookLM 尚未登入，且登入需要互動式瀏覽器完成 Google 驗證，無法在無頭
+環境自動完成，為避免違反不得編造內容的要求，本報告不以記憶或猜測填補論文細節。
+"""
+
 failures = []
 
 
@@ -69,6 +87,7 @@ expect("real report passes", check_report_text(GOOD_REPORT).ok)
 expect("empty report fails", not check_report_text(EMPTY).ok)
 expect("login gate fails", not check_report_text(LOGIN_GATE).ok)
 expect("thin report fails", not check_report_text(THIN).ok)
+expect("long failure-titled report fails (real prod case)", not check_report_text(FAILURE_REPORT).ok)
 r = check_report_text(GOOD_REPORT)
 expect("good report counts >=3 headers", r.metrics["headers"] >= 3)
 
