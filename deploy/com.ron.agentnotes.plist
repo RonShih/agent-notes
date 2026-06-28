@@ -7,7 +7,8 @@
     launchctl load  ~/Library/LaunchAgents/com.ron.agentnotes.plist
   Stop / reload:
     launchctl unload ~/Library/LaunchAgents/com.ron.agentnotes.plist
-  Edit the two ABSOLUTE paths below to match this checkout if you move it.
+  Edit every ABSOLUTE path below to your checkout (launchd needs absolute paths —
+  it does NOT expand ~ or $HOME). Replace /Users/YOUR_USERNAME/agent-notes throughout.
 -->
 <plist version="1.0">
 <dict>
@@ -16,19 +17,19 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/ron/Desktop/agent-notes/.venv/bin/python</string>
+        <string>/Users/YOUR_USERNAME/agent-notes/.venv/bin/python</string>
         <string>-m</string>
         <string>agentnotes.main</string>
     </array>
 
     <key>WorkingDirectory</key>
-    <string>/Users/ron/Desktop/agent-notes</string>
+    <string>/Users/YOUR_USERNAME/agent-notes</string>
 
     <key>EnvironmentVariables</key>
     <dict>
         <!-- src layout: make the package importable without an editable install -->
         <key>PYTHONPATH</key>
-        <string>/Users/ron/Desktop/agent-notes/src</string>
+        <string>/Users/YOUR_USERNAME/agent-notes/src</string>
     </dict>
 
     <!-- keep it alive: relaunch if it ever exits -->
@@ -42,8 +43,8 @@
     <integer>15</integer>
 
     <key>StandardOutPath</key>
-    <string>/Users/ron/Desktop/agent-notes/logs/agentnotes.out.log</string>
+    <string>/Users/YOUR_USERNAME/agent-notes/logs/agentnotes.out.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/ron/Desktop/agent-notes/logs/agentnotes.err.log</string>
+    <string>/Users/YOUR_USERNAME/agent-notes/logs/agentnotes.err.log</string>
 </dict>
 </plist>
