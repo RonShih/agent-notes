@@ -30,7 +30,21 @@ from .evaluators import (
 
 log = logging.getLogger("agentnotes.pipeline")
 
-_NOTION_URL_RE = re.compile(r"https://www\.notion\.so/[^\s)]+")
+# All sources go into one shared NotebookLM notebook; each request adds a source to it
+# and asks questions scoped to just that source (-s) to avoid cross-source contamination.
+NOTEBOOK_NAME = "給 Agent Note"
+
+# Match notion.so / www.notion.so / app.notion.com page links. Stop at whitespace,
+# closing paren/bracket, or markdown emphasis chars so we don't swallow a trailing ** .
+_NOTION_URL_RE = re.compile(r"https://(?:www\.|app\.)?notion\.(?:so|com)/[^\s)\]*]+")
+
+
+def _extract_notion_url(text: str) -> str | None:
+    m = _NOTION_URL_RE.search(text or "")
+    if not m:
+        return None
+    # strip any trailing markdown/sentence punctuation the regex didn't exclude
+    return m.group(0).rstrip("*_.,;:)]>\"'")
 
 
 @dataclass
@@ -45,15 +59,25 @@ def _job_dir(job_id: str) -> Path:
 
 
 def _report_prompt(report_path: Path, url: str) -> str:
-    return f"""請用 notebooklm skill 處理這個來源，產出一份「網誌式」中文報告。
+    return f"""請用 notebooklm skill 處理這個來源，產出一份「網誌式」繁體中文報告。
 
 來源連結：{url}
 
-要求：
-- 全部用**繁體中文**。
-- 內容**逐段/逐主題整理**，不是逐字稿；用 markdown header（##）把不同主題分類，至少 3 個 ## 段落。
-- 開頭一個 # 標題；每個 ## 段落下用通順的段落文字說明該主題重點。
-- 若 notebooklm 需要重新登入或回傳空白/錯誤，**不要**自己編造內容；直接如實寫出失敗原因。
+### 重要：所有來源集中在同一個 NotebookLM 筆記本「{NOTEBOOK_NAME}」（不要每次開新筆記本）
+1. 先 `notebooklm list --json`，找出標題剛好等於「{NOTEBOOK_NAME}」的筆記本，取得其 id（記為 NB）。
+   - 只有在**完全找不到**時，才用 `notebooklm create "{NOTEBOOK_NAME}"` 建立它（只建這一次，之後一律重用）。
+2. 用 `notebooklm source add "{url}" -n NB` 把這次的來源加進「{NOTEBOOK_NAME}」。
+3. 用 `notebooklm source list -n NB --json` 找出剛剛新增那筆來源的 source id（記為 SRC，對 URL/標題確認是這次這筆）。
+   若來源還在處理中，先 `notebooklm source wait -n NB` 等就緒。
+4. **提問務必加 `-s SRC` 把範圍鎖在這次新增的來源**（例：`notebooklm ask -n NB -s SRC --json "..."`），
+   否則會被筆記本裡其他來源汙染。問幾個能涵蓋全文重點的問題，取得帶引用的答案。
+5. 依這些有來源依據的答案，寫成報告。
+
+### 報告格式
+- 全部**繁體中文**。
+- 開頭一個 `#` 標題；內容**逐主題整理**（非逐字稿），用 `##` 把不同主題分類，至少 3 個 `##` 段落，
+  每段用通順段落文字說明該主題重點。
+- 若 notebooklm 需要重新登入或回傳空白/錯誤，**絕不編造內容**；直接如實寫出失敗原因（標題就寫成失敗報告）。
 
 把最終 markdown 報告完整寫入這個檔案（覆蓋寫入）：{report_path}
 完成後回我一行：報告字數與 ## 段落數。"""
@@ -72,7 +96,11 @@ def _notion_prompt(report_path: Path, db_id: str, url: str, title_hint: str) -> 
 然後用 Notion MCP 把它建成一頁 Notion 文章。{db_clause}
 - 頁面標題用報告的 # 標題（若無則用：{title_hint}）。
 - 「來源」屬性填：{url}
-- 內文要保留 markdown 的 ## 分段結構（用 Notion 的 heading blocks）。
+- **頁面最前面的第一個區塊，要放一個 Notion 原生的「Table of contents（目錄）」block**，
+  讓讀者可點擊跳到各 `##` 段落、提升可讀性。這要用 Notion 真正的目錄區塊（會自動依標題產生），
+  不是手打的連結清單。若不確定 Notion-flavored markdown 的目錄區塊語法，
+  先讀 MCP 資源 `notion://docs/enhanced-markdown-spec` 取得正確寫法。
+- 目錄之後，內文要保留 markdown 的 ## 分段結構（用 Notion 的 heading blocks，目錄才抓得到）。
 
 完成後**務必**在回覆最後附上該頁的完整 Notion 連結（https://www.notion.so/...）。"""
 
@@ -122,8 +150,7 @@ async def run_pipeline(job_id: str, url: str, cfg: Config, title_hint: str = "�
         _notion_prompt(report_path, cfg.notion_database_id, url, title_hint),
         with_notion=True,
     )
-    m = _NOTION_URL_RE.search(b.text or "")
-    notion_url = m.group(0) if m else None
+    notion_url = _extract_notion_url(b.text)
     if not notion_url:
         contract.fail_gate("notion_page", "builder 沒有回傳 Notion 頁面連結（可能沒建成功）")
         return PipelineResult(False, _fail_msg(contract))

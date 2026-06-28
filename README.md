@@ -22,6 +22,14 @@ builderA(產報告) → 閘A(報告) → builderB(寫Notion) → 閘B(Notion) �
 
 典型會被擋下的失敗：NotebookLM session 過期回空報告、Playwright 卡 login gate、Notion 頁建了卻空白。
 
+## 行為細節
+
+- **共用一個 NotebookLM 筆記本**：所有來源都加進名為 **「給 Agent Note」** 的同一個筆記本（不存在才建一次），
+  每次提問用 `ask -s <source_id>` 把範圍鎖在這次新增的來源，避免被筆記本內其他來源汙染。筆記本名稱在
+  `pipeline.py` 的 `NOTEBOOK_NAME`。
+- **Notion 頁開頭自動加目錄**：每頁第一個區塊是 Notion 原生 Table of Contents block，依 `##` 標題自動產生，
+  方便點擊跳轉。
+
 ## 架構
 
 ```
