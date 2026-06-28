@@ -18,5 +18,8 @@ logs/
 # OMC session state (not project code)
 .omc/
 
+# durable runtime state (telegram offset, etc.)
+.state/
+
 # vendored notebooklm-skill clone
 .vendor/

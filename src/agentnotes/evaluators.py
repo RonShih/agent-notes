@@ -164,18 +164,49 @@ REPORT_EVALUATOR_PROMPT = """你是品質稽核員（無寫入權限）。請只
 PASS：繁中、6 個分段 header、明顯對應來源影片內容。
 FAIL：內容是 Google 登入頁，需重登 NotebookLM。"""
 
-NOTION_EVALUATOR_PROMPT = """你是品質稽核員（無寫入權限）。請只用 notion-fetch 把這個 Notion 頁抓回來讀，不要修改它。
+# Gate B asks the evaluator to echo the fetched page body between these markers so the
+# pipeline can run a DETERMINISTIC check on the real page content — not on the verdict
+# sentence. Keeps Gate B symmetric with Gate A (which reads report.md from disk).
+PAGE_BODY_BEGIN = "===PAGE_BODY_BEGIN==="
+PAGE_BODY_END = "===PAGE_BODY_END==="
 
-Notion 頁面：{page_ref}
+NOTION_EVALUATOR_PROMPT = f"""你是品質稽核員（無寫入權限）。請只用 notion-fetch 把這個 Notion 頁抓回來，不要修改它。
 
-請判定這頁是否「真的寫進去了」：內容非空、是該報告的繁中分段內容、header 有保留。
-只輸出一行，PASS 或 FAIL 開頭，後接簡短理由。"""
+Notion 頁面：{{page_ref}}
+
+請依以下「兩段式」格式輸出，缺一不可：
+1. 第一行：判定，**必須以 PASS 或 FAIL 開頭**（不要加粗、不要前言），後接簡短理由
+   （是否非空、是否為該報告的繁中分段內容、`##` header 有無保留）。
+2. 接著一行寫 `{PAGE_BODY_BEGIN}`，把你用 notion-fetch 抓回來的頁面正文「完整原樣」貼上
+   （含各級標題），最後一行寫 `{PAGE_BODY_END}`。
+不要捏造內容；若抓不到頁面或頁面是空的，第一行就回 FAIL，並讓兩個標記之間留空。"""
 
 
 def parse_verdict(text: str) -> CheckResult:
-    """Parse a 'PASS: ...' / 'FAIL: ...' verdict line from the LLM evaluator."""
-    first = (text or "").strip().splitlines()[0].strip() if (text or "").strip() else ""
-    up = first.upper()
-    if up.startswith("PASS"):
-        return CheckResult(True, first, {})
-    return CheckResult(False, first or "evaluator 沒有給出明確判定", {})
+    """Parse a PASS/FAIL verdict, tolerant of agent preamble and markdown emphasis.
+
+    Hardened (C2): the old version only accepted PASS at the very start of line 1, so
+    a lead-in (`好的\\nPASS：…`) or bold (`**PASS**`) was misread as FAIL. Now:
+    - scan lines in order; the first line that *starts* with a verdict token (after
+      stripping markdown emphasis) decides it — first explicit verdict wins;
+    - else fall back to the first line: a lone PASS token → PASS, otherwise FAIL.
+    Fail-closed: anything ambiguous or tokenless is FAIL.
+
+    NOTE: pass only the verdict portion here (the text BEFORE the page-body markers),
+    so words inside an echoed page body can't flip the verdict.
+    """
+    s = (text or "").strip()
+    if not s:
+        return CheckResult(False, "evaluator 沒有輸出任何判定", {})
+    for raw in s.splitlines():
+        clean = raw.strip().lstrip("*_`#> ").strip()
+        up = clean.upper()
+        if up.startswith("PASS"):
+            return CheckResult(True, clean[:200], {})
+        if up.startswith("FAIL"):
+            return CheckResult(False, clean[:200], {})
+    first = s.splitlines()[0]
+    up0 = first.upper()
+    if "PASS" in up0 and "FAIL" not in up0:
+        return CheckResult(True, first[:200], {})
+    return CheckResult(False, (first[:200] or "找不到明確的 PASS/FAIL 判定"), {})

@@ -22,6 +22,8 @@ from .config import Config, JOBS_DIR
 from .contract import Contract
 from .evaluators import (
     NOTION_EVALUATOR_PROMPT,
+    PAGE_BODY_BEGIN,
+    PAGE_BODY_END,
     REPORT_EVALUATOR_PROMPT,
     check_notion_fetch,
     check_report_text,
@@ -45,6 +47,21 @@ def _extract_notion_url(text: str) -> str | None:
         return None
     # strip any trailing markdown/sentence punctuation the regex didn't exclude
     return m.group(0).rstrip("*_.,;:)]>\"'")
+
+
+def _split_verdict_body(text: str) -> tuple[str, str]:
+    """Split a Gate-B evaluator reply into (verdict_part, page_body).
+
+    verdict_part = everything before PAGE_BODY_BEGIN (so an echoed body can't flip the
+    verdict). page_body = text between the markers (empty if markers are missing, which
+    makes the deterministic check fail closed — we won't pass a page we couldn't read).
+    """
+    t = text or ""
+    if PAGE_BODY_BEGIN not in t:
+        return t, ""
+    verdict_part, _, rest = t.partition(PAGE_BODY_BEGIN)
+    body = rest.partition(PAGE_BODY_END)[0]
+    return verdict_part, body
 
 
 @dataclass
@@ -156,22 +173,25 @@ async def run_pipeline(job_id: str, url: str, cfg: Config, title_hint: str = "�
         return PipelineResult(False, _fail_msg(contract))
 
     # ---------- Gate B: fetch the page back; is it really there & non-empty? ----------
+    # The evaluator returns a verdict line PLUS the fetched page body between markers.
+    # We parse the verdict from the verdict portion only, and run the DETERMINISTIC
+    # check on the real page body — both must pass (no substring escape hatch).
     ev = await run_evaluator(
         NOTION_EVALUATOR_PROMPT.format(page_ref=notion_url), with_notion=True
     )
-    local_n = check_notion_fetch(ev.text, min_cjk=cfg.report_min_cjk_chars)
-    verdict_n = parse_verdict(ev.text)
-    # The evaluator returns a PASS/FAIL verdict; we also sanity-check that what it
-    # fetched actually contained substantial Chinese text.
-    if not verdict_n.ok:
-        contract.fail_gate("notion_page", f"稽核員判定 Notion 頁不合格：{verdict_n.reason}")
-        return PipelineResult(False, _fail_msg(contract))
-    if not local_n.ok and "PASS" not in ev.text.upper():
-        contract.fail_gate("notion_page", f"Notion 頁回讀內容過少：{local_n.reason}")
+    verdict_text, page_body = _split_verdict_body(ev.text)
+    verdict_n = parse_verdict(verdict_text)
+    local_n = check_notion_fetch(page_body, min_cjk=cfg.report_min_cjk_chars)
+    if not (verdict_n.ok and local_n.ok):
+        reason = verdict_n.reason if not verdict_n.ok else local_n.reason
+        contract.fail_gate("notion_page", f"Notion 閘未通過：{reason}")
         return PipelineResult(False, _fail_msg(contract))
 
-    contract.pass_gate("notion_page", evidence=f"fetched back: {verdict_n.reason}",
-                       note=notion_url)
+    contract.pass_gate(
+        "notion_page",
+        evidence=f"verdict={verdict_n.reason}; body={local_n.reason}",
+        note=notion_url,
+    )
 
     # ---------- Only now: success ----------
     if not contract.all_pass():

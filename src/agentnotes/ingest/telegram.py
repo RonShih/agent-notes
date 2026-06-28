@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
+from ..config import STATE_DIR
 from .base import IncomingJob, InputAdapter, extract_urls
 
 log = logging.getLogger("agentnotes.telegram")
@@ -31,9 +32,26 @@ class TelegramAdapter(InputAdapter):
         self._base = f"https://api.telegram.org/bot{token}"
         self._allowed = allowed_chat_ids
         self._poll_timeout = poll_timeout
-        self._offset: int | None = None
+        self._offset_path = STATE_DIR / "telegram_offset"
+        self._offset: int | None = self._load_offset()
         # read timeout must exceed the long-poll timeout
         self._client = httpx.AsyncClient(timeout=poll_timeout + 15)
+
+    def _load_offset(self) -> int | None:
+        try:
+            return int(self._offset_path.read_text().strip())
+        except (FileNotFoundError, ValueError):
+            return None
+
+    def _commit_offset(self, offset: int) -> None:
+        """Advance + persist the confirmed offset. Called only after an update's jobs
+        are done, so a crash mid-job re-delivers the update instead of dropping it."""
+        self._offset = offset
+        try:
+            self._offset_path.parent.mkdir(parents=True, exist_ok=True)
+            self._offset_path.write_text(str(offset))
+        except OSError as e:
+            log.warning("could not persist telegram offset: %s", e)
 
     def _allowed_chat(self, chat_id: int) -> bool:
         return not self._allowed or chat_id in self._allowed
@@ -51,19 +69,25 @@ class TelegramAdapter(InputAdapter):
             return []
 
     async def poll(self) -> AsyncIterator[IncomingJob]:
-        """Yield one IncomingJob per URL found in allowed incoming messages."""
+        """Yield one IncomingJob per URL found in allowed incoming messages.
+
+        The offset is committed (persisted) only AFTER an update's jobs have been
+        consumed — the generator resumes past each `yield` once the caller finishes
+        handling that job — giving at-least-once delivery across crashes (H2).
+        """
         while True:
             updates = await self._get_updates()
             for upd in updates:
-                # advance offset past every update we see, so we never reprocess
-                self._offset = upd["update_id"] + 1
+                next_offset = upd["update_id"] + 1
                 msg = upd.get("message")
                 if not msg:
+                    self._commit_offset(next_offset)
                     continue
                 chat_id = msg.get("chat", {}).get("id")
                 if chat_id is None or not self._allowed_chat(chat_id):
                     if chat_id is not None:
                         log.info("ignoring message from non-allowed chat %s", chat_id)
+                    self._commit_offset(next_offset)
                     continue
                 text = msg.get("text", "") or msg.get("caption", "")
                 urls = extract_urls(text)
@@ -73,6 +97,7 @@ class TelegramAdapter(InputAdapter):
                             str(chat_id),
                             "請傳一個影片或論文的連結（http/https）給我，我會整理成中文分段報告寫進 Notion。",
                         )
+                    self._commit_offset(next_offset)
                     continue
                 for url in urls:
                     yield IncomingJob(
@@ -81,6 +106,8 @@ class TelegramAdapter(InputAdapter):
                         url=url,
                         source_text=text,
                     )
+                # all jobs for this update have been handled by the caller
+                self._commit_offset(next_offset)
 
     async def _send(self, chat_id: str, text: str, reply_to: str | None = None) -> None:
         payload: dict = {

@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 JOBS_DIR = ROOT / "jobs"
 CLAUDE_DIR = ROOT / ".claude"
+STATE_DIR = ROOT / ".state"  # durable runtime state (telegram offset, etc.)
 
 
 def _load_dotenv(path: Path) -> None:

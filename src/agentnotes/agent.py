@@ -15,6 +15,7 @@ SDK rename degrades gracefully instead of crashing.
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import os
@@ -26,6 +27,15 @@ from claude_agent_sdk import ClaudeAgentOptions, query
 from .config import ROOT
 
 log = logging.getLogger("agentnotes.agent")
+
+# Hard wall-clock cap per builder/evaluator step so a hung NotebookLM/Playwright/MCP
+# call can never wedge the single-threaded bot forever (H1). NotebookLM research can be
+# slow, so the default is generous; override with JOB_STEP_TIMEOUT_S.
+DEFAULT_STEP_TIMEOUT_S = 900.0
+
+
+class StepTimeout(Exception):
+    """An agent step exceeded its wall-clock budget."""
 
 # Tools the builder may use. "Skill" lets it invoke the notebooklm skill, which
 # shells out to python via "Bash".
@@ -104,30 +114,38 @@ async def _run(
         )
     )
 
-    assistant_parts: list[str] = []
-    final_result: str | None = None
-    cost: float | None = None
-    is_error = False
-    async for msg in query(prompt=prompt, options=opts):
-        # Assistant turns carry content blocks; the terminal ResultMessage carries
-        # the authoritative final text in .result. Prefer .result, fall back to the
-        # concatenated assistant text if the SDK omits it.
-        content = getattr(msg, "content", None)
-        if isinstance(content, list):
-            for block in content:
-                t = getattr(block, "text", None)
-                if t:
-                    assistant_parts.append(t)
-        result = getattr(msg, "result", None)
-        if result is not None:
-            final_result = result if isinstance(result, str) else str(result)
-        if getattr(msg, "total_cost_usd", None) is not None:
-            cost = msg.total_cost_usd
-        if getattr(msg, "is_error", False):
-            is_error = True
+    async def _consume() -> AgentRun:
+        assistant_parts: list[str] = []
+        final_result: str | None = None
+        cost: float | None = None
+        is_error = False
+        async for msg in query(prompt=prompt, options=opts):
+            # Assistant turns carry content blocks; the terminal ResultMessage carries
+            # the authoritative final text in .result. Prefer .result, fall back to the
+            # concatenated assistant text if the SDK omits it.
+            content = getattr(msg, "content", None)
+            if isinstance(content, list):
+                for block in content:
+                    t = getattr(block, "text", None)
+                    if t:
+                        assistant_parts.append(t)
+            result = getattr(msg, "result", None)
+            if result is not None:
+                final_result = result if isinstance(result, str) else str(result)
+            if getattr(msg, "total_cost_usd", None) is not None:
+                cost = msg.total_cost_usd
+            if getattr(msg, "is_error", False):
+                is_error = True
+        text = (final_result or "\n".join(assistant_parts)).strip()
+        return AgentRun(text=text, cost_usd=cost, is_error=is_error)
 
-    text = (final_result or "\n".join(assistant_parts)).strip()
-    return AgentRun(text=text, cost_usd=cost, is_error=is_error)
+    timeout = float(os.environ.get("JOB_STEP_TIMEOUT_S", DEFAULT_STEP_TIMEOUT_S))
+    try:
+        return await asyncio.wait_for(_consume(), timeout=timeout)
+    except asyncio.TimeoutError as e:
+        raise StepTimeout(
+            f"agent 步驟超過 {int(timeout)} 秒未完成（可能 NotebookLM/Playwright/MCP 卡住）"
+        ) from e
 
 
 async def run_builder(prompt: str, *, cwd: Path = ROOT, with_notion: bool = False,
