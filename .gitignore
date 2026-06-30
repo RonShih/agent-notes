@@ -23,3 +23,9 @@ logs/
 
 # vendored notebooklm-skill clone
 .vendor/
+
+# test / lint artifacts
+.coverage
+.pytest_cache/
+.ruff_cache/
+htmlcov/
