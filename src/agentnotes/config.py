@@ -30,13 +30,12 @@ def _load_dotenv(path: Path) -> None:
 class Config:
     telegram_bot_token: str
     telegram_allowed_chat_ids: frozenset[int]
-    notion_parent_page_id: str
-    notion_database_id: str
+    notion_parent_page_id: str  # where a topic's Notion DB is auto-created on first use
     report_min_cjk_chars: int
     report_min_headers: int
 
     @classmethod
-    def load(cls) -> "Config":
+    def load(cls) -> Config:
         _load_dotenv(ROOT / ".env")
         raw_ids = os.environ.get("TELEGRAM_ALLOWED_CHAT_IDS", "").strip()
         ids = frozenset(
@@ -46,7 +45,6 @@ class Config:
             telegram_bot_token=os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(),
             telegram_allowed_chat_ids=ids,
             notion_parent_page_id=os.environ.get("NOTION_PARENT_PAGE_ID", "").strip(),
-            notion_database_id=os.environ.get("NOTION_DATABASE_ID", "").strip(),
             report_min_cjk_chars=int(os.environ.get("REPORT_MIN_CJK_CHARS", "400")),
             report_min_headers=int(os.environ.get("REPORT_MIN_HEADERS", "3")),
         )

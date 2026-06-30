@@ -24,9 +24,25 @@ builderA(產報告) → 閘A(報告) → builderB(寫Notion) → 閘B(Notion) �
 
 ## 行為細節
 
-- **共用一個 NotebookLM 筆記本**：所有來源都加進名為 **「給 Agent Note」** 的同一個筆記本（不存在才建一次），
-  每次提問用 `ask -s <source_id>` 把範圍鎖在這次新增的來源，避免被筆記本內其他來源汙染。筆記本名稱在
-  `pipeline.py` 的 `NOTEBOOK_NAME`。
+- **整理既有筆記本（sweep）**：傳 `#topic 整理現有`（或 `sweep`/`sync`），bot 會把該 topic 筆記本裡
+  **每個還沒匯出的來源**各自產一份報告、各自一頁 Notion；已匯出的自動跳過（可反覆執行、不重做）。
+  URL 來源用正規化網址比對，所以跟 `#topic <連結>` 走的是同一套防重複——已用連結匯過的不會再做一次。
+- **連結或檔案都收**：傳 http/https 連結，或直接上傳附件檔（**PDF / DOCX / TXT / MD**，NotebookLM 能吃的）。
+  附件的 `#topic` 標籤放在 caption。bot 用 Telegram getFile 下載到 `.state/downloads/`，再 `source add --type file`
+  進對應筆記本。限制：Telegram bot API 只能下載 ≤20MB 的檔；超過會如實回失敗（不假裝成功）。
+- **依 topic 分流（每個 topic 一本筆記本、一個 Notion DB）**：傳連結時用 `#標籤` 指定 topic，例如
+  `#ai 你的連結` 或 `你的連結 #phd`。bot 依 `topics.json` 把來源加進對應的 NotebookLM 筆記本
+  （如 `(AgentNote) AI agent`），整理後寫進對應的 Notion 資料庫（如 `NotebookLM 報告 - AI agent`）。
+  好處是順手在 NotebookLM 建立分主題的 RAG 語料庫。**沒標、標到不存在、或一次標多個 topic → bot 不處理，
+  直接回你目前可用的 topic 清單**（fail-closed，避免 typo 汙染語料庫）。
+- **同一筆記本內仍鎖來源**：每次提問用 `ask -s <source_id>` 把範圍鎖在這次新增的來源，避免被同一本裡其他來源汙染。
+- **防重複**：每個 topic 一份「已處理索引」（`.state/processed/<topic>.json`，gitignored）。同一個 (topic, 連結)
+  成功處理過後再傳一次 → bot **不重跑**，直接回你上次的 Notion 連結。比對用的是**正規化後的 URL**
+  （`youtu.be`↔`watch?v=`、`utm_*`/`si`/`fbclid` 等追蹤參數、結尾斜線、`www.`、`http/https`、`#fragment` 都會被忽略）。
+  索引**只在整條成功後才寫**，失敗的 job 仍可重試。要強制重做就在訊息加 `#force`。
+- **topic 設定兩層**：定義在 `topics.json`（進 repo：別名 + 筆記本名 + Notion DB 標題）；
+  自動建出來的 `topic -> notion_db_id` 快取在 `.state/topic_dbs.json`（gitignored）。新增 topic = 在
+  `topics.json` 加一筆，之後該 topic 的筆記本與 Notion DB 會在第一次用到時自動建立。
 - **Notion 頁開頭自動加目錄**：每頁第一個區塊是 Notion 原生 Table of Contents block，依 `##` 標題自動產生，
   方便點擊跳轉。
 
@@ -37,13 +53,34 @@ src/agentnotes/
   contract.py     Default-FAIL 證據契約（核心防線）
   evaluators.py   確定性檢查 + 稽核員 prompt（核心防線）
   agent.py        Agent SDK 封裝：builder（可寫/可 Notion）vs evaluator（read-only、新 context）
-  pipeline.py     固定單趟 pipeline，把 evaluator 當閘
+  pipeline.py     單一來源的證據閘 pipeline（_run_source）；run_pipeline=新來源、run_sweep=整理既有
+  notebooklm_cli.py  Python 直呼 notebooklm CLI（找筆記本 id、列來源）—— sweep 用來逐來源防重複
+  topics.py       topic registry：#標籤 → (NotebookLM 筆記本, Notion DB) 路由 + db_id 快取
+  dedup.py        防重複：URL 正規化 + 每 topic 的「已處理索引」（#force 可覆寫）
   ingest/base.py  InputAdapter 介面（Line 之後接同介面）
-  ingest/telegram.py  getUpdates 長輪詢 + sendMessage
+  ingest/telegram.py  getUpdates 長輪詢 + sendMessage + 解析 #topic + 下載附件檔
   main.py         派工迴圈
-.claude/agents/evaluator.md   稽核員子代理人定義
+topics.json       topic 定義（別名 / 筆記本名 / Notion DB 標題）—— 進 repo
+.state/topic_dbs.json  自動建立後的 topic → notion_db_id 快取（gitignored）
+.claude/agents/evaluator.md   稽核員子代理人定義（產出 PASS/FAIL）
+.claude/agents/test-runner.md 測試執行子代理人：全新脈絡跑 pytest+ruff 回報
 deploy/com.ron.agentnotes.plist  launchd 常駐
-tests/test_evidence.py  證據防線的離線測試（不需任何外部服務）
+.github/workflows/ci.yml  CI：push/PR 自動跑 ruff + pytest（含覆蓋率）
+
+tests/                    pytest 套件（全離線，不需外部服務）
+  conftest.py             共用 fixtures：cfg / registry / index / good_report /
+                          fake_agents（可調 gate 結果的假 builder+evaluator）/ poll_once（驅動 poll）
+  test_evidence.py        證據防線：確定性檢查 + Default-FAIL 契約
+  test_evaluators.py      確定性檢查的邊界（marker、門檻、失敗標題、計數）
+  test_contract.py        契約不變量（無證據不過、未知 gate 報錯、磁碟往返）
+  test_config.py          .env 解析 + chat-id allowlist
+  test_topics.py          #標籤 解析、別名正規化、db_id 快取
+  test_dedup.py           URL 正規化、檔案雜湊、索引、跳過/入帳/#force
+  test_gate.py            verdict 解析 + Gate B 對真實頁面正文做檢查
+  test_attachments.py     附件型別 gate、報告 prompt 檔案分支、poll 文件路由
+  test_sweep.py           整理既有：指令偵測、逐來源防重複/失敗/#force
+  test_telegram.py        poll() URL 路由（topic 缺/多、多連結、白名單、offset）
+  test_main.py            _title_hint / _job_id / handle_job 派工
 ```
 
 認證：靠本機已登入的 **Claude 訂閱**（2026-06-15 分池計費），**不要**設 `ANTHROPIC_API_KEY`，
@@ -73,9 +110,17 @@ cp .env.example .env
 ## 驗證（由內而外，全部證據導向）
 
 ```bash
-# A) 證據防線（不需任何外部服務）—— 先確認「防謊報」本身是對的
-python tests/test_evidence.py
-#   驗：正常報告 PASS；空白/登入頁/過短 → FAIL；契約沒證據不給過
+# 0) 一次性：裝開發/測試工具（pytest、pytest-cov、ruff）
+.venv/bin/python -m pip install -e ".[dev]"
+
+# A) 整個離線測試套件（不需任何外部服務）—— pytest 自動 discovery
+.venv/bin/python -m pytest                              # 跑全部
+.venv/bin/python -m pytest --cov=agentnotes --cov-report=term-missing  # 帶覆蓋率
+.venv/bin/ruff check src tests                          # lint
+#   涵蓋：證據防線（防謊報）、contract、config、topic 路由、防重複、附件、sweep、
+#         telegram poll 路由、main 派工。共用 fixtures 在 tests/conftest.py。
+#   也可用「test-runner」子代理人在全新脈絡自動跑 pytest+ruff 並回報 PASS/FAIL
+#   （.claude/agents/test-runner.md）。CI 在 push/PR 會自動跑同一套（.github/workflows/ci.yml）。
 
 # B) NotebookLM 段：對一支已知影片實跑，人工讀 jobs/<id>/report.md 確認繁中、逐段、## header
 # C) 整鏈：把一個連結傳給 bot → 收到 ✅ + 可開的 Notion 連結
