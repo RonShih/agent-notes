@@ -37,6 +37,23 @@ DEFAULT_STEP_TIMEOUT_S = 900.0
 class StepTimeout(Exception):
     """An agent step exceeded its wall-clock budget."""
 
+
+class AgentError(Exception):
+    """A builder/evaluator step failed for an actionable reason (turned into a clear
+    user-facing message). Most common: the spawned ``claude`` CLI is not logged in,
+    which the SDK surfaces as the cryptic "returned an error result: success"."""
+
+
+# Substrings in an SDK error that mean "the spawned claude couldn't even start a turn"
+# — overwhelmingly an auth/login problem (e.g. after a CLI upgrade wiped the session).
+_AUTH_HINT_MARKERS = ("returned an error result", "not logged in", "/login", "please run")
+
+_AUTH_HELP = (
+    "Claude CLI 可能未登入（常見於 CLI 升級後 session 失效）。"
+    "請在終端機跑 `claude auth status` 確認，必要時 `claude auth login`"
+    "（背景常駐可改用 `claude setup-token` 取得長效權杖）。"
+)
+
 # Tools the builder may use. "Skill" lets it invoke the notebooklm skill, which
 # shells out to python via "Bash".
 BUILDER_TOOLS = ["Skill", "Bash", "Read", "Write", "Edit", "Glob", "Grep"]
@@ -142,10 +159,16 @@ async def _run(
     timeout = float(os.environ.get("JOB_STEP_TIMEOUT_S", DEFAULT_STEP_TIMEOUT_S))
     try:
         return await asyncio.wait_for(_consume(), timeout=timeout)
-    except asyncio.TimeoutError as e:
+    except TimeoutError as e:
         raise StepTimeout(
             f"agent 步驟超過 {int(timeout)} 秒未完成（可能 NotebookLM/Playwright/MCP 卡住）"
         ) from e
+    except Exception as e:
+        # Map the SDK's cryptic auth failure into an actionable message; re-raise the rest.
+        text = str(e).lower()
+        if any(m in text for m in _AUTH_HINT_MARKERS):
+            raise AgentError(f"{_AUTH_HELP}\n原始錯誤：{e}") from e
+        raise
 
 
 async def run_builder(prompt: str, *, cwd: Path = ROOT, with_notion: bool = False,

@@ -21,7 +21,7 @@ class Contract:
     state: dict = field(default_factory=dict)
 
     @classmethod
-    def create(cls, job_dir: Path) -> "Contract":
+    def create(cls, job_dir: Path) -> Contract:
         """Create a fresh Default-FAIL contract for a job."""
         job_dir.mkdir(parents=True, exist_ok=True)
         state = {g: {"passes": False, "evidence": None, "note": None} for g in GATES}
@@ -30,7 +30,7 @@ class Contract:
         return c
 
     @classmethod
-    def load(cls, job_dir: Path) -> "Contract":
+    def load(cls, job_dir: Path) -> Contract:
         path = job_dir / "contract.json"
         return cls(path=path, state=json.loads(path.read_text(encoding="utf-8")))
 

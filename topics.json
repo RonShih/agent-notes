@@ -1,0 +1,12 @@
+{
+  "ai-agent": {
+    "aliases": ["ai", "agent", "ai agent", "ai-agent", "aiagent"],
+    "notebook": "(AgentNote) AI agent",
+    "notion_db_title": "NotebookLM 報告 - AI agent"
+  },
+  "phd": {
+    "aliases": ["phd", "phd study", "phd-study", "博士", "博士論文", "論文"],
+    "notebook": "(AgentNote) PhD study",
+    "notion_db_title": "NotebookLM 報告 - PhD Study"
+  }
+}
